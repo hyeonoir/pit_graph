@@ -116,6 +116,13 @@ function App() {
 
   useEffect(() => {
     if (!selectedTicker || !selectedAsOf) return;
+    setNews([]);
+    setEvents([]);
+    setKg({ as_of_ts: '', nodes: [], edges: [] });
+    setRelated([]);
+    setTargetPrices([]);
+    setRelatedPrices([]);
+    setSelectedRelated('');
     Promise.all([
       api.news(selectedTicker, fromDate, toDate, selectedAsOf),
       api.events(selectedTicker, selectedAsOf),
@@ -145,6 +152,7 @@ function App() {
       setRelatedPrices([]);
       return;
     }
+    setRelatedPrices([]);
     api.prices(selectedRelated, fromDate, toDate, selectedAsOf)
       .then(setRelatedPrices)
       .catch((err) => setError(`Related price load failed: ${err.message}`));
@@ -166,6 +174,15 @@ function App() {
       };
     });
   }, [targetPrices, relatedPrices]);
+
+  const yDomain = useMemo(() => {
+    const values = chartData.flatMap((point) => [point.target, point.related]).filter((value) => typeof value === 'number' && Number.isFinite(value)) as number[];
+    if (!values.length) return [0, 100];
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const padding = Math.max(5, (max - min) * 0.08);
+    return [Math.max(0, min - padding), max + padding];
+  }, [chartData]);
 
   const visibleEvents = useMemo(
     () => events.filter((event) => event.event_date >= fromDate && event.event_date <= toDate),
@@ -207,6 +224,7 @@ function App() {
   const selectedCompany = tickers.find((row) => row.ticker === selectedTicker);
   const topRelated = related.find((row) => row.related_ticker === selectedRelated) ?? related[0];
   const nodeLabelById = useMemo(() => new Map(kg.nodes.map((node) => [node.id, node.label])), [kg.nodes]);
+  const chartKey = `${selectedTicker}:${selectedRelated}:${selectedAsOf}:${fromDate}:${toDate}`;
 
   return (
     <div className="app">
@@ -394,7 +412,7 @@ function App() {
             <h2>Adjusted Close Index (Base=100)</h2>
             <span>{selectedTicker} vs {topRelated?.related_ticker ?? selectedRelated}</span>
           </div>
-          <ResponsiveContainer width="100%" height={260}>
+          <ResponsiveContainer key={chartKey} width="100%" height={260}>
             <ComposedChart data={chartData} margin={{ top: 10, right: 16, bottom: 0, left: 0 }}>
               <CartesianGrid stroke="#21303a" />
               <XAxis
@@ -408,19 +426,20 @@ function App() {
               />
               <YAxis
                 tick={{ fill: '#80909c', fontSize: 11 }}
-                domain={['dataMin - 5', 'dataMax + 5']}
+                domain={yDomain}
                 tickFormatter={(value) => Number(value).toFixed(1)}
               />
               <Tooltip content={<ChartTooltip />} />
               <Legend />
-              <Line type="monotone" dataKey="target" name={selectedTicker} stroke="#61dafb" dot={false} strokeWidth={2} />
-              <Line type="monotone" dataKey="related" name={topRelated?.related_ticker ?? selectedRelated} stroke="#f8c14a" dot={false} strokeWidth={2} />
+              <Line type="linear" dataKey="target" name={selectedTicker} stroke="#61dafb" dot={false} strokeWidth={2} isAnimationActive={false} />
+              <Line type="linear" dataKey="related" name={topRelated?.related_ticker ?? selectedRelated} stroke="#f8c14a" dot={false} strokeWidth={2} isAnimationActive={false} />
               <Scatter
                 data={markerData}
                 dataKey="target"
                 name="Event marker"
                 legendType="none"
                 fill="#ff6b7a"
+                isAnimationActive={false}
                 onClick={(payload: any) => setEventDetail(payload.events)}
               />
             </ComposedChart>

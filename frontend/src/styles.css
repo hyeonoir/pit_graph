@@ -316,6 +316,13 @@ small {
 
 .chart-panel {
   grid-column: 1 / 3;
+  min-width: 0;
+}
+
+.chart-panel .recharts-wrapper,
+.chart-panel .recharts-surface {
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .dq-panel {
