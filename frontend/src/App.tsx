@@ -19,8 +19,34 @@ const nodeColors: Record<string, string> = {
   Technology: '#8ee88e',
   Product: '#c792ea',
   Industry: '#f78c6c',
-  Event: '#ff6b7a'
+  Event: '#ff6b7a',
+  Sector: '#7dd3fc',
+  Country: '#f9a8d4',
+  Regulator: '#fca5a5',
+  MacroIndicator: '#a7f3d0',
+  Person: '#d8b4fe'
 };
+
+const nodeTypeLabels: Record<string, string> = {
+  company: 'Company',
+  theme: 'Theme',
+  technology: 'Technology',
+  product: 'Product',
+  industry: 'Industry',
+  event: 'Event',
+  sector: 'Sector',
+  country: 'Country',
+  regulator: 'Regulator',
+  macroindicator: 'MacroIndicator',
+  person: 'Person',
+  customersegment: 'Theme',
+  producttechnology: 'Technology'
+};
+
+function normalizeNodeType(value: string) {
+  const key = value.replace(/\s+/g, '').toLowerCase();
+  return nodeTypeLabels[key] ?? value;
+}
 
 function score(value: number) {
   return Number.isFinite(value) ? value.toFixed(1) : '0.0';
@@ -213,10 +239,13 @@ function App() {
   }, [visibleEvents, chartData]);
 
   const cytoscapeElements = useMemo(() => {
-    const nodes = kg.nodes.map((node) => ({
-      data: { id: node.id, label: node.label, type: node.type },
-      classes: node.type
-    }));
+    const nodes = kg.nodes.map((node) => {
+      const type = normalizeNodeType(node.type);
+      return {
+        data: { id: node.id, label: node.label, type },
+        classes: type
+      };
+    });
     const edges = kg.edges.map((edge) => ({
       data: {
         id: edge.edge_id,
