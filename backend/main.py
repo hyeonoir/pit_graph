@@ -233,25 +233,78 @@ def kg(ticker: str | None = None, as_of_ts: str | None = None, depth: int = 2) -
         )
         selected_edges = all_edges
         if ticker:
-            graph = defaultdict(list)
+            feature_as_of = _latest_feature_as_of(con, ticker, as_of)
+            core_companies = {ticker}
+            evidence_edge_ids = set()
+            evidence_event_ids = set()
+            if feature_as_of:
+                feature_rows = rows_as_dicts(
+                    con,
+                    """
+                    SELECT related_ticker, explanation_json
+                    FROM related_stock_features
+                    WHERE target_ticker = ? AND as_of_ts = ?
+                    ORDER BY combined_score DESC
+                    LIMIT 4
+                    """,
+                    [ticker, feature_as_of],
+                )
+                for feature in feature_rows:
+                    core_companies.add(feature["related_ticker"])
+                    explanation = json.loads(feature["explanation_json"])
+                    for edge in explanation.get("top_kg_path", []):
+                        if edge.get("edge_id"):
+                            evidence_edge_ids.add(edge["edge_id"])
+                    for event in explanation.get("top_event_evidence", []):
+                        if event.get("event_id"):
+                            evidence_event_ids.add(event["event_id"])
+
+            selected_by_id = {}
             for edge in all_edges:
-                graph[edge["subject_id"]].append((edge["object_id"], edge))
-                graph[edge["object_id"]].append((edge["subject_id"], edge))
-            seen_nodes = {ticker}
-            seen_edges = {}
-            queue = deque([(ticker, 0)])
-            while queue:
-                node, level = queue.popleft()
-                if level >= max(depth, 1):
-                    continue
-                for next_node, edge in graph.get(node, []):
-                    seen_edges[edge["edge_id"]] = edge
-                    if edge["relation"] == "BELONGS_TO_SECTOR":
+                connects_core = edge["subject_id"] in core_companies and edge["object_id"] in core_companies
+                explains_event = (
+                    edge["relation"] == "AFFECTED_BY_EVENT"
+                    and edge["subject_id"] in core_companies
+                    and (edge["event_id"] in evidence_event_ids or edge["object_id"] in evidence_event_ids)
+                )
+                explains_theme = (
+                    edge["subject_id"] in core_companies
+                    and edge["relation"] in {"EXPOSED_TO_THEME", "USES_TECHNOLOGY", "PRODUCES", "SUPPLIES_TO", "CUSTOMER_OF", "COMPETES_WITH", "PARTNERS_WITH"}
+                )
+                if edge["edge_id"] in evidence_edge_ids or connects_core or explains_event or explains_theme:
+                    selected_by_id[edge["edge_id"]] = edge
+            selected_edges = sorted(
+                selected_by_id.values(),
+                key=lambda edge: (
+                    0 if edge["edge_id"] in evidence_edge_ids else 1,
+                    0 if edge["relation"] != "AFFECTED_BY_EVENT" else 1,
+                    -(edge["confidence"] or 0.0),
+                    edge["known_at"],
+                ),
+            )[:24]
+
+            if not selected_edges:
+                graph = defaultdict(list)
+                for edge in all_edges:
+                    graph[edge["subject_id"]].append((edge["object_id"], edge))
+                    graph[edge["object_id"]].append((edge["subject_id"], edge))
+                seen_nodes = {ticker}
+                seen_edges = {}
+                queue = deque([(ticker, 0)])
+                while queue:
+                    node, level = queue.popleft()
+                    if level >= max(depth, 1):
                         continue
-                    if next_node not in seen_nodes:
-                        seen_nodes.add(next_node)
-                        queue.append((next_node, level + 1))
-            selected_edges = list(seen_edges.values())
+                    for next_node, edge in graph.get(node, []):
+                        seen_edges[edge["edge_id"]] = edge
+                        if len(seen_edges) >= 24:
+                            break
+                        if edge["relation"] == "BELONGS_TO_SECTOR":
+                            continue
+                        if next_node not in seen_nodes:
+                            seen_nodes.add(next_node)
+                            queue.append((next_node, level + 1))
+                selected_edges = list(seen_edges.values())
 
         company_rows = rows_as_dicts(
             con,

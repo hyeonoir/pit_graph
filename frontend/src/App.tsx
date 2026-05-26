@@ -301,7 +301,7 @@ function App() {
 
         <section className="panel graph-panel">
           <div className="panel-title">
-            <h2>Temporal KG</h2>
+            <h2>Evidence KG</h2>
             <span>{kg.nodes.length} nodes · {kg.edges.length} edges</span>
           </div>
           <div className="legend">

@@ -191,27 +191,74 @@ function buildStaticKg(dataset: StaticDataset, ticker: string, asOfTs: string, d
   const allEdges = dataset.kg_edges.filter((edge) => validAsOf(edge.known_at, asOfTs) && validRange(edge, asOfTs));
   let selectedEdges = allEdges;
   if (ticker) {
-    const graph = new Map<string, Array<{ node: string; edge: KgEdge }>>();
-    for (const edge of allEdges) {
-      graph.set(edge.subject_id, [...(graph.get(edge.subject_id) ?? []), { node: edge.object_id, edge }]);
-      graph.set(edge.object_id, [...(graph.get(edge.object_id) ?? []), { node: edge.subject_id, edge }]);
-    }
-    const queue: Array<{ node: string; level: number }> = [{ node: ticker, level: 0 }];
-    const seenNodes = new Set([ticker]);
-    const edgeMap = new Map<string, KgEdge>();
-    while (queue.length) {
-      const current = queue.shift()!;
-      if (current.level >= Math.max(depth, 1)) continue;
-      for (const next of graph.get(current.node) ?? []) {
-        edgeMap.set(next.edge.edge_id, next.edge);
-        if (next.edge.relation === 'BELONGS_TO_SECTOR') continue;
-        if (!seenNodes.has(next.node)) {
-          seenNodes.add(next.node);
-          queue.push({ node: next.node, level: current.level + 1 });
-        }
+    const featureAsOf = latestFeatureAsOf(dataset.related_stock_features, ticker, asOfTs);
+    const topFeatures = dataset.related_stock_features
+      .filter((row) => row.target_ticker === ticker && row.as_of_ts === featureAsOf)
+      .map((row) => ({
+        ...row,
+        explanation_json: typeof row.explanation_json === 'string' ? JSON.parse(row.explanation_json as unknown as string) : row.explanation_json
+      }))
+      .sort((a, b) => b.combined_score - a.combined_score)
+      .slice(0, 4);
+    const coreCompanies = new Set([ticker, ...topFeatures.map((row) => row.related_ticker)]);
+    const evidenceEdgeIds = new Set<string>();
+    const evidenceEventIds = new Set<string>();
+    for (const feature of topFeatures) {
+      for (const edge of feature.explanation_json.top_kg_path ?? []) {
+        if (typeof edge.edge_id === 'string') evidenceEdgeIds.add(edge.edge_id);
+      }
+      for (const event of feature.explanation_json.top_event_evidence ?? []) {
+        if (typeof event.event_id === 'string') evidenceEventIds.add(event.event_id);
       }
     }
-    selectedEdges = [...edgeMap.values()];
+    const selectedById = new Map<string, KgEdge>();
+    for (const edge of allEdges) {
+      const connectsCore = coreCompanies.has(edge.subject_id) && coreCompanies.has(edge.object_id);
+      const explainsEvent = edge.relation === 'AFFECTED_BY_EVENT'
+        && coreCompanies.has(edge.subject_id)
+        && (evidenceEventIds.has(edge.event_id) || evidenceEventIds.has(edge.object_id));
+      const explainsTheme = coreCompanies.has(edge.subject_id)
+        && ['EXPOSED_TO_THEME', 'USES_TECHNOLOGY', 'PRODUCES', 'SUPPLIES_TO', 'CUSTOMER_OF', 'COMPETES_WITH', 'PARTNERS_WITH'].includes(edge.relation);
+      if (evidenceEdgeIds.has(edge.edge_id) || connectsCore || explainsEvent || explainsTheme) {
+        selectedById.set(edge.edge_id, edge);
+      }
+    }
+    selectedEdges = [...selectedById.values()]
+      .sort((a, b) => {
+        const aEvidence = evidenceEdgeIds.has(a.edge_id) ? 0 : 1;
+        const bEvidence = evidenceEdgeIds.has(b.edge_id) ? 0 : 1;
+        if (aEvidence !== bEvidence) return aEvidence - bEvidence;
+        const aEvent = a.relation === 'AFFECTED_BY_EVENT' ? 1 : 0;
+        const bEvent = b.relation === 'AFFECTED_BY_EVENT' ? 1 : 0;
+        if (aEvent !== bEvent) return aEvent - bEvent;
+        return (b.confidence ?? 0) - (a.confidence ?? 0);
+      })
+      .slice(0, 24);
+
+    if (!selectedEdges.length) {
+      const graph = new Map<string, Array<{ node: string; edge: KgEdge }>>();
+      for (const edge of allEdges) {
+        graph.set(edge.subject_id, [...(graph.get(edge.subject_id) ?? []), { node: edge.object_id, edge }]);
+        graph.set(edge.object_id, [...(graph.get(edge.object_id) ?? []), { node: edge.subject_id, edge }]);
+      }
+      const queue: Array<{ node: string; level: number }> = [{ node: ticker, level: 0 }];
+      const seenNodes = new Set([ticker]);
+      const edgeMap = new Map<string, KgEdge>();
+      while (queue.length && edgeMap.size < 24) {
+        const current = queue.shift()!;
+        if (current.level >= Math.max(depth, 1)) continue;
+        for (const next of graph.get(current.node) ?? []) {
+          edgeMap.set(next.edge.edge_id, next.edge);
+          if (edgeMap.size >= 24) break;
+          if (next.edge.relation === 'BELONGS_TO_SECTOR') continue;
+          if (!seenNodes.has(next.node)) {
+            seenNodes.add(next.node);
+            queue.push({ node: next.node, level: current.level + 1 });
+          }
+        }
+      }
+      selectedEdges = [...edgeMap.values()];
+    }
   }
 
   const companies = new Map(dataset.tickers.map((row) => [row.canonical_id, row]));
