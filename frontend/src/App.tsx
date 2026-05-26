@@ -44,12 +44,12 @@ function dateFromAsOf(value: string) {
 
 function ChartTooltip({ active, payload, label }: any) {
   if (!active || !payload?.length) return null;
-  const eventPayload = payload.find((item: any) => item.payload?.event)?.payload?.event as EventRow | undefined;
+  const eventPayload = payload.find((item: any) => item.payload?.events)?.payload as { events: EventRow[] } | undefined;
   return (
     <div className="chart-tooltip">
       <strong>{label}</strong>
       {payload
-        .filter((item: any) => item.dataKey === 'target' || item.dataKey === 'related')
+        .filter((item: any) => (item.dataKey === 'target' || item.dataKey === 'related') && !item.payload?.events)
         .map((item: any) => (
           <span key={item.name} style={{ color: item.color }}>
             {item.name}: {fmt(item.value)}
@@ -57,9 +57,12 @@ function ChartTooltip({ active, payload, label }: any) {
         ))}
       {eventPayload && (
         <div className="tooltip-event">
-          <b>{eventPayload.event_type.replaceAll('_', ' ')}</b>
-          <span>{eventPayload.summary}</span>
-          <small>known_at {eventPayload.known_at}</small>
+          <b>
+            {eventPayload.events[0].event_type.replaceAll('_', ' ')}
+            {eventPayload.events.length > 1 ? ` +${eventPayload.events.length - 1}` : ''}
+          </b>
+          <span>{eventPayload.events[0].summary}</span>
+          <small>known_at {eventPayload.events[0].known_at}</small>
         </div>
       )}
     </div>
@@ -83,7 +86,7 @@ function App() {
   const [dqChecks, setDqChecks] = useState<DqCheck[]>([]);
   const [lineage, setLineage] = useState<LineageResponse | null>(null);
   const [edgeDetail, setEdgeDetail] = useState<KgEdge | null>(null);
-  const [eventDetail, setEventDetail] = useState<EventRow | null>(null);
+  const [eventDetail, setEventDetail] = useState<EventRow[] | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -157,12 +160,17 @@ function App() {
 
   const markerData = useMemo(() => {
     const chartByDate = new Map(chartData.map((point) => [point.date, point]));
-    return events
-      .map((event) => {
-        const point = chartByDate.get(event.event_date);
-        return point ? { date: event.event_date, target: point.target, event } : null;
-      })
-      .filter(Boolean) as Array<{ date: string; target: number; event: EventRow }>;
+    const eventsByDate = new Map<string, EventRow[]>();
+    for (const event of events) {
+      const point = chartByDate.get(event.event_date);
+      if (!point) continue;
+      eventsByDate.set(event.event_date, [...(eventsByDate.get(event.event_date) ?? []), event]);
+    }
+    return [...eventsByDate.entries()].map(([date, dateEvents]) => ({
+      date,
+      target: chartByDate.get(date)!.target,
+      events: dateEvents
+    }));
   }, [events, chartData]);
 
   const cytoscapeElements = useMemo(() => {
@@ -183,6 +191,7 @@ function App() {
 
   const selectedCompany = tickers.find((row) => row.ticker === selectedTicker);
   const topRelated = related.find((row) => row.related_ticker === selectedRelated) ?? related[0];
+  const nodeLabelById = useMemo(() => new Map(kg.nodes.map((node) => [node.id, node.label])), [kg.nodes]);
 
   return (
     <div className="app">
@@ -234,7 +243,7 @@ function App() {
           </div>
           <div className="section-list">
             {events.map((event) => (
-              <button key={event.event_id} className="event-row" onClick={() => setEventDetail(event)}>
+              <button key={event.event_id} className="event-row" onClick={() => setEventDetail([event])}>
                 <strong>{event.event_type.replaceAll('_', ' ')}</strong>
                 <span>{event.summary}</span>
                 <small>{event.known_at} · confidence {pct(event.confidence)}</small>
@@ -316,7 +325,9 @@ function App() {
           <div className="detail-strip">
             {edgeDetail ? (
               <>
-                <strong>{edgeDetail.subject_id} → {edgeDetail.relation} → {edgeDetail.object_id}</strong>
+                <strong>
+                  {nodeLabelById.get(edgeDetail.subject_id) ?? edgeDetail.subject_id} → {edgeDetail.relation} → {nodeLabelById.get(edgeDetail.object_id) ?? edgeDetail.object_id}
+                </strong>
                 <span>{edgeDetail.evidence_text}</span>
                 <small>event {edgeDetail.event_id} · article {edgeDetail.source_article_id} · known_at {edgeDetail.known_at}</small>
               </>
@@ -372,7 +383,11 @@ function App() {
             <ComposedChart data={chartData} margin={{ top: 10, right: 16, bottom: 0, left: 0 }}>
               <CartesianGrid stroke="#21303a" />
               <XAxis dataKey="date" tick={{ fill: '#80909c', fontSize: 11 }} minTickGap={28} />
-              <YAxis tick={{ fill: '#80909c', fontSize: 11 }} domain={['dataMin - 5', 'dataMax + 5']} />
+              <YAxis
+                tick={{ fill: '#80909c', fontSize: 11 }}
+                domain={['dataMin - 5', 'dataMax + 5']}
+                tickFormatter={(value) => Number(value).toFixed(1)}
+              />
               <Tooltip content={<ChartTooltip />} />
               <Legend />
               <Line type="monotone" dataKey="target" name={selectedTicker} stroke="#61dafb" dot={false} strokeWidth={2} />
@@ -380,18 +395,22 @@ function App() {
               <Scatter
                 data={markerData}
                 dataKey="target"
-                name="event"
+                name="Event marker"
+                legendType="none"
                 fill="#ff6b7a"
-                onClick={(payload: any) => setEventDetail(payload.event)}
+                onClick={(payload: any) => setEventDetail(payload.events)}
               />
             </ComposedChart>
           </ResponsiveContainer>
           <div className="detail-strip">
             {eventDetail ? (
               <>
-                <strong>{eventDetail.event_type.replaceAll('_', ' ')} · {eventDetail.event_date}</strong>
-                <span>{eventDetail.summary}</span>
-                <small>known_at {eventDetail.known_at} · article {eventDetail.source_article_id}</small>
+                <strong>
+                  {eventDetail[0].event_type.replaceAll('_', ' ')} · {eventDetail[0].event_date}
+                  {eventDetail.length > 1 ? ` · ${eventDetail.length} events` : ''}
+                </strong>
+                <span>{eventDetail[0].summary}</span>
+                <small>known_at {eventDetail[0].known_at} · article {eventDetail[0].source_article_id}</small>
               </>
             ) : (
               <span>Event markers use only known events for the selected as-of timestamp.</span>

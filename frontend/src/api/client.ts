@@ -235,11 +235,13 @@ function buildStaticKg(dataset: StaticDataset, ticker: string, asOfTs: string, d
   }
   const nodes = [...nodeTypes.entries()].sort().map(([id, type]) => {
     const company = companies.get(id);
+    const event = type === 'Event' ? eventById.get(id) : undefined;
+    const fallbackName = id.replaceAll('_', ' ');
     return {
       id,
-      label: company?.ticker ?? id.replaceAll('_', ' ').replace(/\b\w/g, (char) => char.toUpperCase()),
+      label: company?.ticker ?? (event ? `${event.event_type.replaceAll('_', ' ')} · ${event.event_date}` : fallbackName.replace(/\b\w/g, (char) => char.toUpperCase())),
       type,
-      name: company?.name ?? id.replaceAll('_', ' '),
+      name: company?.name ?? event?.summary ?? fallbackName,
       ticker: company?.ticker ?? null,
       degree: degree.get(id) ?? 0,
       recent_events: recentEvents.get(id) ?? []

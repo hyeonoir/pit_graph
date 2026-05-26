@@ -248,11 +248,21 @@ def kg(ticker: str | None = None, as_of_ts: str | None = None, depth: int = 2) -
             """,
             [as_of],
         )
+        event_rows = rows_as_dicts(
+            con,
+            """
+            SELECT event_id, event_type, event_date, summary
+            FROM events
+            WHERE known_at <= ?
+            """,
+            [as_of],
+        )
 
     events_by_node: dict[str, list[dict]] = defaultdict(list)
     for row in recent_event_rows:
         if len(events_by_node[row["canonical_id"]]) < 3:
             events_by_node[row["canonical_id"]].append(row)
+    event_lookup = {row["event_id"]: row for row in event_rows}
 
     node_types: dict[str, str] = {}
     degree: dict[str, int] = defaultdict(int)
@@ -265,13 +275,22 @@ def kg(ticker: str | None = None, as_of_ts: str | None = None, depth: int = 2) -
     nodes = []
     for node_id, node_type in sorted(node_types.items()):
         company = companies.get(node_id)
-        label = company["ticker"] if company and company["ticker"] else node_id.replace("_", " ").title()
+        event = event_lookup.get(node_id) if node_type == "Event" else None
+        if company and company["ticker"]:
+            label = company["ticker"]
+            name = company["name"]
+        elif event:
+            label = f"{event['event_type'].replace('_', ' ')} · {event['event_date']}"
+            name = event["summary"]
+        else:
+            label = node_id.replace("_", " ").title()
+            name = label
         nodes.append(
             {
                 "id": node_id,
                 "label": label,
                 "type": node_type,
-                "name": company["name"] if company else node_id.replace("_", " ").title(),
+                "name": name,
                 "ticker": company["ticker"] if company else None,
                 "degree": degree[node_id],
                 "recent_events": events_by_node.get(node_id, []),

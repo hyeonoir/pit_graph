@@ -39,8 +39,8 @@ def _decay(as_of_ts: pd.Timestamp, known_at: Any, half_life_days: float) -> floa
     return math.exp(-age_days / half_life_days)
 
 
-def _score_from_raw(value: float) -> float:
-    return float(1.0 - math.exp(-max(value, 0.0)))
+def _score_from_raw(value: float, scale: float = 1.0) -> float:
+    return float(1.0 - math.exp(-max(value, 0.0) / scale))
 
 
 def _path_between(edges: pd.DataFrame, source: str, target: str, max_depth: int = 3) -> list[dict]:
@@ -192,7 +192,7 @@ def build_related_stock_features(
                                 "weight": weight,
                             }
                         )
-                news_cooccurrence_score = _score_from_raw(news_raw)
+                news_cooccurrence_score = _score_from_raw(news_raw, scale=100.0)
 
                 co_events = []
                 event_raw = 0.0
