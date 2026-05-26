@@ -1,0 +1,15 @@
+.DS_Store
+.env
+.idea/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+coverage/
+data/*.duckdb
+data/*.duckdb.wal
+frontend/public/data/*.json
+frontend/.vite/
