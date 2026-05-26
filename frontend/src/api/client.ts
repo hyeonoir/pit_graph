@@ -231,7 +231,11 @@ function buildStaticKg(dataset: StaticDataset, ticker: string, asOfTs: string, d
         const aEvent = a.relation === 'AFFECTED_BY_EVENT' ? 1 : 0;
         const bEvent = b.relation === 'AFFECTED_BY_EVENT' ? 1 : 0;
         if (aEvent !== bEvent) return aEvent - bEvent;
-        return (b.confidence ?? 0) - (a.confidence ?? 0);
+        const confidenceOrder = (b.confidence ?? 0) - (a.confidence ?? 0);
+        if (confidenceOrder !== 0) return confidenceOrder;
+        const knownAtOrder = asTime(a.known_at) - asTime(b.known_at);
+        if (knownAtOrder !== 0) return knownAtOrder;
+        return a.edge_id.localeCompare(b.edge_id);
       })
       .slice(0, 24);
 

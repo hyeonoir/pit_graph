@@ -280,6 +280,7 @@ def kg(ticker: str | None = None, as_of_ts: str | None = None, depth: int = 2) -
                     0 if edge["relation"] != "AFFECTED_BY_EVENT" else 1,
                     -(edge["confidence"] or 0.0),
                     edge["known_at"],
+                    edge["edge_id"],
                 ),
             )[:24]
 
