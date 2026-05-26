@@ -97,22 +97,29 @@ function App() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    Promise.all([api.tickers(), api.asOfDates(), api.dqChecks()])
-      .then(([tickerRows, dates, checks]) => {
-        const latestAsOf = dates[dates.length - 1] ?? '';
+    Promise.all([api.tickers(), api.dqChecks()])
+      .then(([tickerRows, checks]) => {
         setTickers(tickerRows);
-        setAsOfDates(dates);
         setSelectedTicker(tickerRows.find((row) => row.ticker === 'NVDA.US')?.ticker ?? tickerRows[0]?.ticker ?? '');
-        setSelectedAsOf(latestAsOf);
-        if (latestAsOf) {
-          const latestDate = dateFromAsOf(latestAsOf);
-          setFromDate('2024-01-01');
-          setToDate(isoDate(latestDate));
-        }
         setDqChecks(checks);
       })
       .catch((err) => setError(`Initial load failed: ${err.message}`));
   }, []);
+
+  useEffect(() => {
+    if (!selectedTicker) return;
+    api.asOfDates(selectedTicker)
+      .then((dates) => {
+        const latestAsOf = dates[dates.length - 1] ?? '';
+        setAsOfDates(dates);
+        setSelectedAsOf((current) => (dates.includes(current) ? current : latestAsOf));
+        if (latestAsOf && !selectedAsOf) {
+          setFromDate('2024-01-01');
+          setToDate(isoDate(dateFromAsOf(latestAsOf)));
+        }
+      })
+      .catch((err) => setError(`As-of load failed: ${err.message}`));
+  }, [selectedTicker, selectedAsOf]);
 
   useEffect(() => {
     if (!selectedTicker || !selectedAsOf) return;

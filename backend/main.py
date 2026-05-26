@@ -70,8 +70,29 @@ def tickers() -> list[dict]:
 
 
 @app.get("/as-of-dates")
-def as_of_dates() -> list[str]:
+def as_of_dates(ticker: str | None = None) -> list[str]:
     with connect() as con:
+        if ticker:
+            rows = con.execute(
+                """
+                SELECT DISTINCT as_of_ts AS ts
+                FROM related_stock_features
+                WHERE target_ticker = ?
+                UNION
+                SELECT DISTINCT a.known_at AS ts
+                FROM news_articles a
+                JOIN article_tickers art ON a.article_id = art.article_id
+                WHERE art.ticker = ?
+                UNION
+                SELECT DISTINCT e.known_at AS ts
+                FROM events e
+                JOIN event_entities ee ON e.event_id = ee.event_id
+                WHERE ee.canonical_id = ?
+                ORDER BY ts
+                """,
+                [ticker, ticker, ticker],
+            ).fetchall()
+            return [row[0].isoformat(sep=" ") for row in rows]
         rows = con.execute(
             "SELECT DISTINCT as_of_ts FROM related_stock_features ORDER BY as_of_ts"
         ).fetchall()

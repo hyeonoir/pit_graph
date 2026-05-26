@@ -252,7 +252,18 @@ function buildStaticKg(dataset: StaticDataset, ticker: string, asOfTs: string, d
 
 const staticApi = {
   tickers: async () => (await staticDataset()).tickers,
-  asOfDates: async () => (await staticDataset()).as_of_dates,
+  asOfDates: async (ticker?: string) => {
+    const dataset = await staticDataset();
+    if (!ticker) return dataset.as_of_dates;
+    const articleIds = new Set(dataset.article_tickers.filter((row) => row.ticker === ticker).map((row) => row.article_id));
+    const eventIds = new Set(dataset.event_entities.filter((row) => row.canonical_id === ticker).map((row) => row.event_id));
+    return [...new Set([
+      ...dataset.related_stock_features.filter((row) => row.target_ticker === ticker).map((row) => row.as_of_ts),
+      ...dataset.news.filter((row) => articleIds.has(row.article_id)).map((row) => row.known_at),
+      ...dataset.events.filter((row) => eventIds.has(row.event_id)).map((row) => row.known_at)
+    ])]
+      .sort((a, b) => asTime(a) - asTime(b));
+  },
   prices: async (ticker: string, from: string, to: string, asOfTs: string) => {
     const dataset = await staticDataset();
     return dataset.prices
@@ -308,7 +319,7 @@ const staticApi = {
 
 const remoteApi = {
   tickers: () => request<Ticker[]>('/tickers'),
-  asOfDates: () => request<string[]>('/as-of-dates'),
+  asOfDates: (ticker?: string) => request<string[]>(`/as-of-dates${qs({ ticker })}`),
   prices: (ticker: string, from: string, to: string, asOfTs: string) =>
     request<PricePoint[]>(`/prices/${ticker}${qs({ from, to, as_of_ts: asOfTs })}`),
   news: (ticker: string, from: string, to: string, asOfTs: string) =>
