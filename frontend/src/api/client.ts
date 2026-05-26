@@ -255,7 +255,9 @@ const staticApi = {
   asOfDates: async () => (await staticDataset()).as_of_dates,
   prices: async (ticker: string, from: string, to: string, asOfTs: string) => {
     const dataset = await staticDataset();
-    return dataset.prices.filter((row) => row.ticker === ticker && row.date >= from && row.date <= to && validAsOf(row.known_at, asOfTs));
+    return dataset.prices
+      .filter((row) => row.ticker === ticker && row.date >= from && row.date <= to && validAsOf(row.known_at, asOfTs))
+      .sort((a, b) => a.date.localeCompare(b.date));
   },
   news: async (ticker: string, from: string, to: string, asOfTs: string) => {
     const dataset = await staticDataset();

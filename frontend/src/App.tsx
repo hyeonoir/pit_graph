@@ -38,6 +38,13 @@ function isoDate(value: Date) {
   return value.toISOString().slice(0, 10);
 }
 
+function chartDateLabel(value: unknown) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return new Date(value).toISOString().slice(0, 10);
+  }
+  return String(value ?? '');
+}
+
 function dateFromAsOf(value: string) {
   return new Date(value.replace(' ', 'T'));
 }
@@ -47,7 +54,7 @@ function ChartTooltip({ active, payload, label }: any) {
   const eventPayload = payload.find((item: any) => item.payload?.events)?.payload as { events: EventRow[] } | undefined;
   return (
     <div className="chart-tooltip">
-      <strong>{label}</strong>
+      <strong>{chartDateLabel(label)}</strong>
       {payload
         .filter((item: any) => (item.dataKey === 'target' || item.dataKey === 'related') && !item.payload?.events)
         .map((item: any) => (
@@ -99,9 +106,7 @@ function App() {
         setSelectedAsOf(latestAsOf);
         if (latestAsOf) {
           const latestDate = dateFromAsOf(latestAsOf);
-          const from = new Date(latestDate);
-          from.setUTCFullYear(from.getUTCFullYear() - 1);
-          setFromDate(isoDate(from));
+          setFromDate('2024-01-01');
           setToDate(isoDate(latestDate));
         }
         setDqChecks(checks);
@@ -130,6 +135,7 @@ function App() {
         setSelectedRelated((current) => (relatedRows.some((row) => row.related_ticker === current) ? current : nextRelated));
         setLineage(null);
         setEdgeDetail(null);
+        setEventDetail(null);
       })
       .catch((err) => setError(`Data load failed: ${err.message}`));
   }, [selectedTicker, selectedAsOf, fromDate, toDate]);
@@ -145,33 +151,42 @@ function App() {
   }, [selectedRelated, selectedAsOf, fromDate, toDate]);
 
   const chartData = useMemo(() => {
-    const targetBase = targetPrices[0]?.price ?? 1;
-    const relatedBase = relatedPrices[0]?.price ?? 1;
-    const relatedByDate = new Map(relatedPrices.map((point) => [point.date, point]));
-    return targetPrices.map((point) => {
+    const sortedTargetPrices = [...targetPrices].sort((a, b) => a.date.localeCompare(b.date));
+    const sortedRelatedPrices = [...relatedPrices].sort((a, b) => a.date.localeCompare(b.date));
+    const targetBase = sortedTargetPrices[0]?.price ?? 1;
+    const relatedBase = sortedRelatedPrices[0]?.price ?? 1;
+    const relatedByDate = new Map(sortedRelatedPrices.map((point) => [point.date, point]));
+    return sortedTargetPrices.map((point) => {
       const relatedPoint = relatedByDate.get(point.date);
       return {
         date: point.date,
+        dateTs: new Date(`${point.date}T00:00:00Z`).getTime(),
         target: (point.price / targetBase) * 100,
         related: relatedPoint ? (relatedPoint.price / relatedBase) * 100 : null
       };
     });
   }, [targetPrices, relatedPrices]);
 
+  const visibleEvents = useMemo(
+    () => events.filter((event) => event.event_date >= fromDate && event.event_date <= toDate),
+    [events, fromDate, toDate]
+  );
+
   const markerData = useMemo(() => {
     const chartByDate = new Map(chartData.map((point) => [point.date, point]));
     const eventsByDate = new Map<string, EventRow[]>();
-    for (const event of events) {
+    for (const event of visibleEvents) {
       const point = chartByDate.get(event.event_date);
       if (!point) continue;
       eventsByDate.set(event.event_date, [...(eventsByDate.get(event.event_date) ?? []), event]);
     }
     return [...eventsByDate.entries()].map(([date, dateEvents]) => ({
       date,
+      dateTs: new Date(`${date}T00:00:00Z`).getTime(),
       target: chartByDate.get(date)!.target,
       events: dateEvents
     }));
-  }, [events, chartData]);
+  }, [visibleEvents, chartData]);
 
   const cytoscapeElements = useMemo(() => {
     const nodes = kg.nodes.map((node) => ({
@@ -239,10 +254,10 @@ function App() {
         <section className="panel news-panel">
           <div className="panel-title">
             <h2>News & Events</h2>
-            <span>{news.length} articles · {events.length} events</span>
+            <span>{news.length} articles · {visibleEvents.length} events</span>
           </div>
           <div className="section-list">
-            {events.map((event) => (
+            {visibleEvents.map((event) => (
               <button key={event.event_id} className="event-row" onClick={() => setEventDetail([event])}>
                 <strong>{event.event_type.replaceAll('_', ' ')}</strong>
                 <span>{event.summary}</span>
@@ -382,7 +397,15 @@ function App() {
           <ResponsiveContainer width="100%" height={260}>
             <ComposedChart data={chartData} margin={{ top: 10, right: 16, bottom: 0, left: 0 }}>
               <CartesianGrid stroke="#21303a" />
-              <XAxis dataKey="date" tick={{ fill: '#80909c', fontSize: 11 }} minTickGap={28} />
+              <XAxis
+                dataKey="dateTs"
+                type="number"
+                scale="time"
+                domain={['dataMin', 'dataMax']}
+                tick={{ fill: '#80909c', fontSize: 11 }}
+                minTickGap={28}
+                tickFormatter={chartDateLabel}
+              />
               <YAxis
                 tick={{ fill: '#80909c', fontSize: 11 }}
                 domain={['dataMin - 5', 'dataMax + 5']}
