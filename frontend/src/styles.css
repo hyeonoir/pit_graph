@@ -329,12 +329,52 @@ small {
   grid-column: 3 / 4;
 }
 
+.audit-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 10px 0;
+}
+
+.audit-strip div {
+  display: grid;
+  gap: 3px;
+  min-height: 42px;
+  padding: 7px;
+  border: 1px solid #1d2b35;
+  border-radius: 6px;
+  background: #0f171f;
+}
+
+.audit-strip b {
+  color: #dbe7ef;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.audit-strip span {
+  color: #788a97;
+  font-size: 11px;
+}
+
+.audit-strip .safe b {
+  color: #94f0cf;
+}
+
+.audit-strip .fail {
+  border-color: #82303a;
+}
+
+.audit-strip .fail b {
+  color: #ff7a8b;
+}
+
 .dq-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
   padding: 10px;
-  max-height: 300px;
+  max-height: 192px;
   overflow: auto;
 }
 

@@ -13,6 +13,8 @@ import {
 } from 'recharts';
 import { api, DqCheck, EventRow, KgEdge, KgResponse, LineageResponse, NewsArticle, PricePoint, RelatedStock, Ticker } from './api/client';
 
+type ChartEventRow = EventRow & { marker_ticker?: string };
+
 const nodeColors: Record<string, string> = {
   Company: '#61dafb',
   Theme: '#f8c14a',
@@ -75,9 +77,14 @@ function dateFromAsOf(value: string) {
   return new Date(value.replace(' ', 'T'));
 }
 
+function asTime(value: string) {
+  return dateFromAsOf(value).getTime();
+}
+
 function ChartTooltip({ active, payload, label }: any) {
   if (!active || !payload?.length) return null;
-  const eventPayload = payload.find((item: any) => item.payload?.events)?.payload as { events: EventRow[] } | undefined;
+  const eventPayload = payload.find((item: any) => item.payload?.events)?.payload as { events: ChartEventRow[] } | undefined;
+  const firstEvent = eventPayload?.events[0];
   return (
     <div className="chart-tooltip">
       <strong>{chartDateLabel(label)}</strong>
@@ -91,11 +98,12 @@ function ChartTooltip({ active, payload, label }: any) {
       {eventPayload && (
         <div className="tooltip-event">
           <b>
-            {eventPayload.events[0].event_type.replaceAll('_', ' ')}
+            {firstEvent?.marker_ticker ? `${firstEvent.marker_ticker} · ` : ''}
+            {firstEvent?.event_type.replaceAll('_', ' ')}
             {eventPayload.events.length > 1 ? ` +${eventPayload.events.length - 1}` : ''}
           </b>
-          <span>{eventPayload.events[0].summary}</span>
-          <small>known_at {eventPayload.events[0].known_at}</small>
+          <span>{firstEvent?.summary}</span>
+          <small>known_at {firstEvent?.known_at}</small>
         </div>
       )}
     </div>
@@ -116,10 +124,12 @@ function App() {
   const [selectedRelated, setSelectedRelated] = useState('');
   const [targetPrices, setTargetPrices] = useState<PricePoint[]>([]);
   const [relatedPrices, setRelatedPrices] = useState<PricePoint[]>([]);
+  const [relatedEvents, setRelatedEvents] = useState<EventRow[]>([]);
   const [dqChecks, setDqChecks] = useState<DqCheck[]>([]);
   const [lineage, setLineage] = useState<LineageResponse | null>(null);
+  const [auditLineage, setAuditLineage] = useState<LineageResponse | null>(null);
   const [edgeDetail, setEdgeDetail] = useState<KgEdge | null>(null);
-  const [eventDetail, setEventDetail] = useState<EventRow[] | null>(null);
+  const [eventDetail, setEventDetail] = useState<ChartEventRow[] | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -155,6 +165,7 @@ function App() {
     setRelated([]);
     setTargetPrices([]);
     setRelatedPrices([]);
+    setRelatedEvents([]);
     setSelectedRelated('');
     Promise.all([
       api.news(selectedTicker, fromDate, toDate, selectedAsOf),
@@ -174,6 +185,7 @@ function App() {
         const nextRelated = relatedRows[0]?.related_ticker ?? '';
         setSelectedRelated((current) => (relatedRows.some((row) => row.related_ticker === current) ? current : nextRelated));
         setLineage(null);
+        setAuditLineage(null);
         setEdgeDetail(null);
         setEventDetail(null);
       })
@@ -183,12 +195,20 @@ function App() {
   useEffect(() => {
     if (!selectedRelated || !selectedAsOf) {
       setRelatedPrices([]);
+      setRelatedEvents([]);
       return;
     }
     setRelatedPrices([]);
-    api.prices(selectedRelated, fromDate, toDate, selectedAsOf)
-      .then(setRelatedPrices)
-      .catch((err) => setError(`Related price load failed: ${err.message}`));
+    setRelatedEvents([]);
+    Promise.all([
+      api.prices(selectedRelated, fromDate, toDate, selectedAsOf),
+      api.events(selectedRelated, selectedAsOf)
+    ])
+      .then(([priceRows, eventRows]) => {
+        setRelatedPrices(priceRows);
+        setRelatedEvents(eventRows);
+      })
+      .catch((err) => setError(`Related load failed: ${err.message}`));
   }, [selectedRelated, selectedAsOf, fromDate, toDate]);
 
   const chartData = useMemo(() => {
@@ -222,13 +242,18 @@ function App() {
     [events, fromDate, toDate]
   );
 
-  const markerData = useMemo(() => {
+  const visibleRelatedEvents = useMemo(
+    () => relatedEvents.filter((event) => event.event_date >= fromDate && event.event_date <= toDate),
+    [relatedEvents, fromDate, toDate]
+  );
+
+  const targetMarkerData = useMemo(() => {
     const chartByDate = new Map(chartData.map((point) => [point.date, point]));
-    const eventsByDate = new Map<string, EventRow[]>();
+    const eventsByDate = new Map<string, ChartEventRow[]>();
     for (const event of visibleEvents) {
       const point = chartByDate.get(event.event_date);
       if (!point) continue;
-      eventsByDate.set(event.event_date, [...(eventsByDate.get(event.event_date) ?? []), event]);
+      eventsByDate.set(event.event_date, [...(eventsByDate.get(event.event_date) ?? []), { ...event, marker_ticker: selectedTicker }]);
     }
     return [...eventsByDate.entries()].map(([date, dateEvents]) => ({
       date,
@@ -236,7 +261,23 @@ function App() {
       target: chartByDate.get(date)!.target,
       events: dateEvents
     }));
-  }, [visibleEvents, chartData]);
+  }, [visibleEvents, chartData, selectedTicker]);
+
+  const relatedMarkerData = useMemo(() => {
+    const chartByDate = new Map(chartData.map((point) => [point.date, point]));
+    const eventsByDate = new Map<string, ChartEventRow[]>();
+    for (const event of visibleRelatedEvents) {
+      const point = chartByDate.get(event.event_date);
+      if (!point || typeof point.related !== 'number') continue;
+      eventsByDate.set(event.event_date, [...(eventsByDate.get(event.event_date) ?? []), { ...event, marker_ticker: selectedRelated }]);
+    }
+    return [...eventsByDate.entries()].map(([date, dateEvents]) => ({
+      date,
+      dateTs: new Date(`${date}T00:00:00Z`).getTime(),
+      related: chartByDate.get(date)!.related,
+      events: dateEvents
+    }));
+  }, [visibleRelatedEvents, chartData, selectedRelated]);
 
   const cytoscapeElements = useMemo(() => {
     const nodes = kg.nodes.map((node) => {
@@ -259,6 +300,22 @@ function App() {
 
   const selectedCompany = tickers.find((row) => row.ticker === selectedTicker);
   const topRelated = related.find((row) => row.related_ticker === selectedRelated) ?? related[0];
+
+  useEffect(() => {
+    if (!topRelated?.feature_id) {
+      setAuditLineage(null);
+      return;
+    }
+    api.lineage(topRelated.feature_id)
+      .then(setAuditLineage)
+      .catch((err) => setError(`Audit lineage load failed: ${err.message}`));
+  }, [topRelated?.feature_id]);
+
+  const latestInputKnownAt = useMemo(() => {
+    const values = auditLineage?.lineage.map((row) => row.input_known_at) ?? [];
+    return values.length ? [...values].sort((a, b) => asTime(b) - asTime(a))[0] : '';
+  }, [auditLineage]);
+  const topFeaturePitClean = !latestInputKnownAt || asTime(latestInputKnownAt) <= asTime(selectedAsOf);
   const nodeLabelById = useMemo(() => new Map(kg.nodes.map((node) => [node.id, node.label])), [kg.nodes]);
   const chartKey = `${selectedTicker}:${selectedRelated}:${selectedAsOf}:${fromDate}:${toDate}`;
 
@@ -470,11 +527,20 @@ function App() {
               <Line type="linear" dataKey="target" name={selectedTicker} stroke="#61dafb" dot={false} strokeWidth={2} isAnimationActive={false} />
               <Line type="linear" dataKey="related" name={topRelated?.related_ticker ?? selectedRelated} stroke="#f8c14a" dot={false} strokeWidth={2} isAnimationActive={false} />
               <Scatter
-                data={markerData}
+                data={targetMarkerData}
                 dataKey="target"
-                name="Event marker"
+                name={`${selectedTicker} event`}
                 legendType="none"
                 fill="#ff6b7a"
+                isAnimationActive={false}
+                onClick={(payload: any) => setEventDetail(payload.events)}
+              />
+              <Scatter
+                data={relatedMarkerData}
+                dataKey="related"
+                name={`${topRelated?.related_ticker ?? selectedRelated} event`}
+                legendType="none"
+                fill="#f8c14a"
                 isAnimationActive={false}
                 onClick={(payload: any) => setEventDetail(payload.events)}
               />
@@ -484,6 +550,7 @@ function App() {
             {eventDetail ? (
               <>
                 <strong>
+                  {eventDetail[0].marker_ticker ? `${eventDetail[0].marker_ticker} · ` : ''}
                   {eventDetail[0].event_type.replaceAll('_', ' ')} · {eventDetail[0].event_date}
                   {eventDetail.length > 1 ? ` · ${eventDetail.length} events` : ''}
                 </strong>
@@ -500,6 +567,32 @@ function App() {
           <div className="panel-title">
             <h2>Data Quality / PIT</h2>
             <span>{dqChecks.filter((check) => check.status === 'PASS').length}/{dqChecks.length} passing</span>
+          </div>
+          <div className="audit-strip">
+            <div>
+              <b>{topRelated?.related_ticker ?? '-'}</b>
+              <span>Top related</span>
+            </div>
+            <div>
+              <b>{topRelated ? score(topRelated.combined_score) : '-'}</b>
+              <span>Combined score</span>
+            </div>
+            <div>
+              <b>{latestInputKnownAt ? latestInputKnownAt.slice(0, 16) : '-'}</b>
+              <span>Max input known_at</span>
+            </div>
+            <div className={topFeaturePitClean ? 'safe' : 'fail'}>
+              <b>{topFeaturePitClean ? 'PIT clean' : 'Leak risk'}</b>
+              <span>Top feature inputs</span>
+            </div>
+            <div>
+              <b>{targetPrices.length + relatedPrices.length}</b>
+              <span>Adj close points</span>
+            </div>
+            <div>
+              <b>{news.length} / {visibleEvents.length + visibleRelatedEvents.length}</b>
+              <span>Articles / events</span>
+            </div>
           </div>
           <div className="dq-grid">
             {dqChecks.map((check) => (
