@@ -75,8 +75,9 @@ async def _extract_article_batches(
                 error = None
             except Exception as exc:
                 batch = None
-                error = exc.__class__.__name__
+                error = f"{exc.__class__.__name__}: {str(exc)[:220]}"
                 failed += 1
+                print(f"LLM extraction failed for {article['article_id']}: {error}", flush=True)
             completed += 1
             if completed == total or completed == 1 or (progress_every > 0 and completed % progress_every == 0):
                 elapsed = time.monotonic() - started_at
@@ -166,13 +167,14 @@ def extract_recent_articles_to_graph(
 
         for event_index, event in enumerate(batch.events, start=1):
             known_at = max(article["known_at"], completed_at)
+            event_date = event.event_date or article["published_at"].date()
             event_id = _event_id(article["article_id"], event_index, event.summary)
             event_entity_rows = []
             event_rows.append(
                 (
                     event_id,
                     event.event_type,
-                    event.event_date,
+                    event_date,
                     event.announced_at or article["published_at"],
                     article["published_at"],
                     known_at,
@@ -190,7 +192,7 @@ def extract_recent_articles_to_graph(
             if not event_entity_rows:
                 event_entity_rows.extend((event_id, ticker, "mentioned") for ticker in sorted(tickers_by_article.get(article["article_id"], set())))
             entity_rows.extend(event_entity_rows)
-            for _, canonical_id, _ in sorted(set(event_entity_rows)):
+            for canonical_id in sorted({row[1] for row in event_entity_rows}):
                 edge_rows.append(
                     (
                         _event_edge_id(event_id, canonical_id),
@@ -203,7 +205,7 @@ def extract_recent_articles_to_graph(
                         article["article_id"],
                         event.evidence_text,
                         event.confidence,
-                        event.event_date,
+                        event_date,
                         article["published_at"],
                         known_at,
                         completed_at,
@@ -215,7 +217,10 @@ def extract_recent_articles_to_graph(
         for triple in batch.triples:
             subject_id = _node_id(triple.subject_name, triple.subject_type)
             object_id = _node_id(triple.object_name, triple.object_type)
-            known_at = max(article["known_at"], completed_at, triple.known_at.replace(tzinfo=None) if triple.known_at.tzinfo else triple.known_at)
+            triple_known_at = triple.known_at or article["known_at"]
+            triple_published_at = triple.published_at or article["published_at"]
+            triple_event_date = triple.event_date or article["published_at"].date()
+            known_at = max(article["known_at"], completed_at, triple_known_at.replace(tzinfo=None) if triple_known_at.tzinfo else triple_known_at)
             edge_rows.append(
                 (
                     _edge_id(triple),
@@ -228,14 +233,16 @@ def extract_recent_articles_to_graph(
                     article["article_id"],
                     triple.evidence_text,
                     triple.confidence,
-                    triple.event_date,
-                    triple.published_at.replace(tzinfo=None) if triple.published_at.tzinfo else triple.published_at,
+                    triple_event_date,
+                    triple_published_at.replace(tzinfo=None) if triple_published_at.tzinfo else triple_published_at,
                     known_at,
                     completed_at,
                     known_at,
                     None,
                 )
             )
+
+    edge_rows = list({row[0]: row for row in edge_rows}.values())
 
     with connect(db_path) as con:
         for event in event_rows:

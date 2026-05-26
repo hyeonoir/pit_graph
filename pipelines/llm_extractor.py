@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any
 
 import httpx
@@ -53,7 +53,7 @@ RELATIONS = {
 
 class ExtractedEvent(BaseModel):
     event_type: str
-    event_date: date
+    event_date: date | None = None
     announced_at: datetime | None = None
     summary: str
     confidence: float = Field(ge=0.0, le=1.0)
@@ -63,11 +63,27 @@ class ExtractedEvent(BaseModel):
     source_article_id: str
     evidence_text: str
 
+    @field_validator("event_date", mode="before")
+    @classmethod
+    def coerce_event_date(cls, value: Any) -> date | None:
+        return _coerce_date(value)
+
+    @field_validator("announced_at", mode="before")
+    @classmethod
+    def coerce_announced_at(cls, value: Any) -> datetime | None:
+        return _coerce_datetime(value)
+
+    @field_validator("subject_entities", "object_entities", "tickers", mode="before")
+    @classmethod
+    def coerce_string_list(cls, value: Any) -> list[str]:
+        return _coerce_string_list(value)
+
     @field_validator("event_type")
     @classmethod
     def allowed_event_type(cls, value: str) -> str:
+        value = value.lower().replace(" ", "_")
         if value not in EVENT_TYPES:
-            raise ValueError(f"Unsupported event_type: {value}")
+            return "other"
         return value
 
     @field_validator("tickers")
@@ -82,16 +98,35 @@ class ExtractedTriple(BaseModel):
     relation: str
     object_name: str
     object_type: str
-    event_date: date
-    published_at: datetime
-    known_at: datetime
+    event_date: date | None = None
+    published_at: datetime | None = None
+    known_at: datetime | None = None
     source_article_id: str
     evidence_text: str
     confidence: float = Field(ge=0.0, le=1.0)
 
+    @field_validator("subject_name", "object_name", mode="before")
+    @classmethod
+    def coerce_entity_name(cls, value: Any) -> str:
+        if isinstance(value, dict):
+            return str(value.get("name") or value.get("ticker") or value.get("symbol") or value.get("entity") or "")
+        return str(value or "")
+
+    @field_validator("event_date", mode="before")
+    @classmethod
+    def coerce_event_date(cls, value: Any) -> date | None:
+        return _coerce_date(value)
+
+    @field_validator("published_at", "known_at", mode="before")
+    @classmethod
+    def coerce_timestamp(cls, value: Any) -> datetime | None:
+        parsed = _coerce_datetime(value)
+        return parsed
+
     @field_validator("relation")
     @classmethod
     def allowed_relation(cls, value: str) -> str:
+        value = value.upper().replace(" ", "_")
         if value not in RELATIONS:
             raise ValueError(f"Unsupported relation: {value}")
         return value
@@ -100,6 +135,94 @@ class ExtractedTriple(BaseModel):
 class ExtractionBatch(BaseModel):
     events: list[ExtractedEvent]
     triples: list[ExtractedTriple]
+
+
+def _coerce_date(value: Any) -> date | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.upper() in {"Q1", "Q2", "Q3", "Q4"}:
+        return None
+    normalized = text.replace("Z", "+00:00")
+    if len(normalized) >= 10:
+        try:
+            return datetime.fromisoformat(normalized[:10]).date()
+        except ValueError:
+            pass
+    for pattern in ("%B %d, %Y", "%b %d, %Y", "%Y/%m/%d", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(text, pattern).date()
+        except ValueError:
+            pass
+    if len(text) == 7 and text[4:].upper().startswith("-Q") and text[:4].isdigit():
+        quarter = int(text[-1])
+        if 1 <= quarter <= 4:
+            return date(int(text[:4]), 1 + (quarter - 1) * 3, 1)
+    if len(text) == 7 and text[4:].upper().startswith(" Q") and text[:4].isdigit():
+        quarter = int(text[-1])
+        if 1 <= quarter <= 4:
+            return date(int(text[:4]), 1 + (quarter - 1) * 3, 1)
+    if len(text) == 7 and text[4:].upper().startswith("-H") and text[:4].isdigit():
+        half = int(text[-1])
+        if half in {1, 2}:
+            return date(int(text[:4]), 1 if half == 1 else 7, 1)
+    if len(text) == 7 and text[4] in "-/":
+        return datetime.strptime(text.replace("/", "-") + "-01", "%Y-%m-%d").date()
+    if len(text) == 4 and text.isdigit():
+        return date(int(text), 1, 1)
+    if len(text) == 9 and text[:4].isdigit() and text[4] == "-" and text[5:].isdigit():
+        return date(int(text[:4]), 1, 1)
+    if text.upper().startswith("Q") and len(text.split()) == 2 and text.split()[1].isdigit():
+        quarter = int(text[1])
+        if 1 <= quarter <= 4:
+            return date(int(text.split()[1]), 1 + (quarter - 1) * 3, 1)
+    return None
+
+
+def _coerce_datetime(value: Any) -> datetime | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+    if isinstance(value, date):
+        return datetime.combine(value, datetime.min.time())
+    text = str(value).strip()
+    normalized = text.replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(normalized)
+        return parsed.astimezone(timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
+    except ValueError:
+        pass
+    try:
+        parsed_date = _coerce_date(text)
+        if parsed_date is None:
+            return None
+        return datetime.combine(parsed_date, datetime.min.time())
+    except ValueError:
+        return None
+
+
+def _coerce_string_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    items = value if isinstance(value, list) else [value]
+    strings = []
+    for item in items:
+        if isinstance(item, str):
+            text = item.strip()
+        elif isinstance(item, dict):
+            text = str(item.get("name") or item.get("ticker") or item.get("symbol") or item.get("entity") or "").strip()
+        else:
+            text = str(item).strip()
+        if text:
+            strings.append(text)
+    return strings
 
 
 def parse_llm_json(payload: str) -> ExtractionBatch:
@@ -118,7 +241,7 @@ def _api_settings() -> tuple[str, str, str]:
     if not api_key:
         raise RuntimeError("OPENAI_API_KEY is required for live LLM extraction.")
     base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-    model = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+    model = os.getenv("OPENAI_MODEL", "gpt-5-mini")
     return api_key, base_url, model
 
 
@@ -140,22 +263,24 @@ def _request_payload(article_id: str, title: str, content: str, model: str) -> d
         "If evidence is weak, return empty arrays. "
         f"Article ID: {article_id}\nTitle: {title}\nContent: {content[:3500]}"
     )
-    return {
+    payload = {
         "model": model,
-        "temperature": 0,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": "You are a deterministic financial event extraction engine."},
             {"role": "user", "content": prompt},
         ],
     }
+    if not model.startswith("gpt-5"):
+        payload["temperature"] = 0
+    return payload
 
 
 def extract_article_events(article_id: str, title: str, content: str, max_retries: int = 2) -> ExtractionBatch:
     api_key, base_url, model = _api_settings()
     last_error: Exception | None = None
     for _ in range(max_retries + 1):
-        with httpx.Client(timeout=60.0) as client:
+        with httpx.Client(timeout=180.0) as client:
             response = client.post(
                 f"{base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}"},
@@ -174,7 +299,7 @@ async def async_extract_article_events(article_id: str, title: str, content: str
     api_key, base_url, model = _api_settings()
     last_error: Exception | None = None
     for _ in range(max_retries + 1):
-        async with httpx.AsyncClient(timeout=60.0) as client:
+        async with httpx.AsyncClient(timeout=180.0) as client:
             response = await client.post(
                 f"{base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}"},
