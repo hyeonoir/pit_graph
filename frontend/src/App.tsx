@@ -466,7 +466,7 @@ function App() {
         <section className="panel ranking-panel">
           <div className="panel-title">
             <h2>Related Stock Ranking</h2>
-            <span>{related.length} candidates</span>
+            <span>{related.length} candidates · universe-bounded</span>
           </div>
           <div className="ranking-list">
             {related.map((row) => (
@@ -522,16 +522,17 @@ function App() {
                 domain={yDomain}
                 tickFormatter={(value) => Number(value).toFixed(1)}
               />
-              <Tooltip content={<ChartTooltip />} />
+              <Tooltip content={<ChartTooltip />} cursor={{ stroke: '#314553', strokeDasharray: '3 3' }} />
               <Legend />
-              <Line type="linear" dataKey="target" name={selectedTicker} stroke="#61dafb" dot={false} strokeWidth={2} isAnimationActive={false} />
-              <Line type="linear" dataKey="related" name={topRelated?.related_ticker ?? selectedRelated} stroke="#f8c14a" dot={false} strokeWidth={2} isAnimationActive={false} />
+              <Line type="linear" dataKey="target" name={selectedTicker} stroke="#61dafb" dot={false} activeDot={false} strokeWidth={2} isAnimationActive={false} />
+              <Line type="linear" dataKey="related" name={topRelated?.related_ticker ?? selectedRelated} stroke="#f8c14a" dot={false} activeDot={false} strokeWidth={2} isAnimationActive={false} />
               <Scatter
                 data={targetMarkerData}
                 dataKey="target"
                 name={`${selectedTicker} event`}
                 legendType="none"
                 fill="#ff6b7a"
+                activeShape={false}
                 isAnimationActive={false}
                 onClick={(payload: any) => setEventDetail(payload.events)}
               />
@@ -541,6 +542,7 @@ function App() {
                 name={`${topRelated?.related_ticker ?? selectedRelated} event`}
                 legendType="none"
                 fill="#f8c14a"
+                activeShape={false}
                 isAnimationActive={false}
                 onClick={(payload: any) => setEventDetail(payload.events)}
               />
