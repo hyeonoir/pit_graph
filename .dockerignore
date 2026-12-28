@@ -1,0 +1,16 @@
+# Only send application sources and build manifests to Docker.
+**
+!backend/requirements.txt
+!backend/**/*.py
+!db/*.py
+!db/schema.sql
+!pipelines/*.py
+!scripts/*.py
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/tsconfig.json
+!frontend/vite.config.ts
+!frontend/src/**/*.ts
+!frontend/src/**/*.tsx
+!frontend/src/**/*.css

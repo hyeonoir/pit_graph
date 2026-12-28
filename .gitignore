@@ -1,5 +1,10 @@
 .DS_Store
 .env
+.env.*
+!.env.example
+!frontend/.env.production
+*.pem
+*.key
 .idea/
 .venv/
 __pycache__/
@@ -10,7 +15,13 @@ __pycache__/
 node_modules/
 dist/
 coverage/
-data/*.duckdb
-data/*.duckdb.wal
-frontend/public/data/*.json
+/data/
+/frontend/public/data/
 frontend/.vite/
+
+# Local drafts and application materials
+/docs/*resume*
+/docs/grapher-guide.html
+/docs/grapher-redesign-ko.md
+/docs/grapher-replay-plan.md
+/docs/site-description-ko.md
